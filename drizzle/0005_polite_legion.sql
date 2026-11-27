@@ -1,0 +1,1 @@
+ALTER TABLE "staff_users" ALTER COLUMN "role" SET DATA TYPE varchar(30);
