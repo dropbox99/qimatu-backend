@@ -8,6 +8,7 @@ import {
   orderStatusLogs,
   payments,
   printJobs,
+  qrCodes,
   qrSessions,
   staffUsers,
   tables,
@@ -401,6 +402,13 @@ export async function payOrder(req: Request, res: Response, next: NextFunction) 
       });
       return;
     }
+    if (order.orderType === "DINE_IN" && !order.billHandedAt) {
+      res.status(400).json({
+        error: "BILL_NOT_HANDED",
+        message: "Waiter must hand the bill to the guest before payment can be processed.",
+      });
+      return;
+    }
     if (
       order.orderType === "TAKEAWAY" &&
       order.status !== "READY" &&
@@ -543,6 +551,7 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
         paymentStatus: orders.paymentStatus,
         totalAmount: orders.totalAmount,
         billPrintedAt: orders.billPrintedAt,
+        billHandedAt: orders.billHandedAt,
         servedByStaffId: orders.servedByStaffId,
         assignedWaiterName: staffUsers.name,
         preferredPaymentMethod: orders.preferredPaymentMethod,
@@ -581,15 +590,37 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
       }));
 
     const demoCache = readDemoTokenCache();
+    const activeDbQrs = await db
+      .select({
+        orderType: qrCodes.orderType,
+        tableId: qrCodes.tableId,
+        rawToken: qrCodes.rawToken,
+      })
+      .from(qrCodes)
+      .where(eq(qrCodes.isActive, true));
+
+    const dbTokenByTableId = new Map<string, string>();
+    let dbTakeawayToken: string | null = null;
+    for (const q of activeDbQrs) {
+      if (!q.rawToken) continue;
+      if (q.orderType === "DINE_IN" && q.tableId) {
+        dbTokenByTableId.set(q.tableId, q.rawToken);
+      } else if (q.orderType === "TAKEAWAY") {
+        dbTakeawayToken = q.rawToken;
+      }
+    }
 
     const waiterQrSuffix =
       req.staff?.role === "SERVER" ? `?w=${encodeURIComponent(req.staff.id)}` : "";
 
     const tablesWithQr = await Promise.all(
       allTables.map(async (t) => {
-        const cached = demoCache.find((d) => d.orderType === "DINE_IN" && d.tableId === t.id);
-        const qrUrl = cached
-          ? `${env.FRONTEND_ORIGIN}/q/${cached.rawToken}${waiterQrSuffix}`
+        const rawToken =
+          dbTokenByTableId.get(t.id) ??
+          demoCache.find((d) => d.orderType === "DINE_IN" && d.tableId === t.id)?.rawToken ??
+          null;
+        const qrUrl = rawToken
+          ? `${env.FRONTEND_ORIGIN}/q/${rawToken}${waiterQrSuffix}`
           : null;
         const qrSvg = qrUrl ? await generateQrSvg(qrUrl) : null;
         const cleaningEndsAt =
@@ -616,6 +647,7 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
                   currencyCode
                 ),
                 billPrintedAt: activeOrd.billPrintedAt?.toISOString() ?? null,
+                billHandedAt: activeOrd.billHandedAt?.toISOString() ?? null,
                 preferredPaymentMethod: activeOrd.preferredPaymentMethod ?? null,
                 assignedWaiterStaffId: activeOrd.servedByStaffId ?? null,
                 assignedWaiterName: activeOrd.assignedWaiterName ?? null,
@@ -627,9 +659,12 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
       })
     );
 
-    const takeawayCache = demoCache.find((d) => d.orderType === "TAKEAWAY");
-    const takeawayUrl = takeawayCache
-      ? `${env.FRONTEND_ORIGIN}/q/${takeawayCache.rawToken}`
+    const takeawayToken =
+      dbTakeawayToken ??
+      demoCache.find((d) => d.orderType === "TAKEAWAY")?.rawToken ??
+      null;
+    const takeawayUrl = takeawayToken
+      ? `${env.FRONTEND_ORIGIN}/q/${takeawayToken}`
       : null;
     const takeawaySvg = takeawayUrl ? await generateQrSvg(takeawayUrl) : null;
 
@@ -858,10 +893,107 @@ export async function listPrintJobs(_req: Request, res: Response, next: NextFunc
   }
 }
 
+export async function markOrderBillHanded(req: Request, res: Response, next: NextFunction) {
+  try {
+    const orderId = uuidParamSchema.parse(req.params.id);
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+
+    if (!order) {
+      res.status(404).json({ error: "ORDER_NOT_FOUND", message: "Order not found." });
+      return;
+    }
+    if (order.orderType !== "DINE_IN") {
+      res.status(400).json({
+        error: "NOT_DINE_IN",
+        message: "Bill handoff confirmation only applies to Dine-In orders.",
+      });
+      return;
+    }
+    if (order.status !== "COMPLETED") {
+      res.status(400).json({
+        error: "ORDER_NOT_COMPLETED",
+        message: "Guest must confirm and complete the order before handing the bill.",
+      });
+      return;
+    }
+    if (
+      req.staff?.role === "SERVER" &&
+      order.servedByStaffId &&
+      order.servedByStaffId !== req.staff.id
+    ) {
+      res.status(403).json({
+        error: "ASSIGNED_TO_ANOTHER_WAITER",
+        message: "This table is assigned to another waiter.",
+      });
+      return;
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(orders)
+      .set({
+        billHandedAt: order.billHandedAt ?? now,
+        updatedAt: now,
+      })
+      .where(eq(orders.id, order.id))
+      .returning();
+
+    eventHub.broadcast(
+      "order.status_changed",
+      {
+        orderId: updated.id,
+        orderNumber: updated.orderNumber,
+        status: updated.status,
+        billHandedAt: updated.billHandedAt?.toISOString() ?? null,
+      },
+      updated.orderNumber
+    );
+    eventHub.broadcast("table.updated", { orderId: updated.id, reason: "bill_handed" });
+
+    res.json({ order: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function printOrderBill(req: Request, res: Response, next: NextFunction) {
   try {
     const orderId = uuidParamSchema.parse(req.params.id);
+    const [order] = await db
+      .select({
+        id: orders.id,
+        orderType: orders.orderType,
+        status: orders.status,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      res.status(404).json({ error: "ORDER_NOT_FOUND", message: "Order not found." });
+      return;
+    }
+    if (order.orderType === "DINE_IN" && order.status !== "COMPLETED") {
+      res.status(400).json({
+        error: "ORDER_NOT_COMPLETED",
+        message: "Bill can only be printed after the guest completes the order.",
+      });
+      return;
+    }
+    if (
+      order.orderType === "TAKEAWAY" &&
+      order.status !== "READY" &&
+      order.status !== "COMPLETED"
+    ) {
+      res.status(400).json({
+        error: "ORDER_NOT_READY",
+        message: "Take-Away bill can only be printed once the order is READY.",
+      });
+      return;
+    }
+
     const job = await queueAndDispatchPrintJob(orderId, "CUSTOMER_BILL");
+    eventHub.broadcast("table.updated", { orderId, reason: "bill_printed" });
     res.status(201).json({ printJob: job });
   } catch (err) {
     next(err);

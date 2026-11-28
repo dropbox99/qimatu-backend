@@ -103,6 +103,7 @@ export const qrCodes = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     tokenHash: char("token_hash", { length: 64 }).notNull().unique(),
+    rawToken: varchar("raw_token", { length: 128 }),
     orderType: orderTypeEnum("order_type").notNull(),
     tableId: uuid("table_id").references(() => tables.id, { onDelete: "restrict" }),
     label: varchar("label", { length: 80 }).notNull(),
@@ -300,6 +301,7 @@ export const orders = pgTable(
     discountAmount: integer("discount_amount").notNull().default(0),
     totalAmount: integer("total_amount").notNull(),
     billPrintedAt: timestamp("bill_printed_at", { withTimezone: true }),
+    billHandedAt: timestamp("bill_handed_at", { withTimezone: true }),
     readyAt: timestamp("ready_at", { withTimezone: true }),
     servedAt: timestamp("served_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),

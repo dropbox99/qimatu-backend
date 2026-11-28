@@ -141,6 +141,13 @@ export async function createAdminMidtransQris(req: Request, res: Response, next:
       });
       return;
     }
+    if (order.orderType === "DINE_IN" && !order.billHandedAt) {
+      res.status(400).json({
+        error: "BILL_NOT_HANDED",
+        message: "Waiter must hand the bill to the guest before generating QRIS payment.",
+      });
+      return;
+    }
     if (
       order.orderType === "TAKEAWAY" &&
       order.status !== "READY" &&

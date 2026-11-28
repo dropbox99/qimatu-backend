@@ -64,6 +64,13 @@
       "when": 1795884663546,
       "tag": "0008_parched_star_brand",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795886838656,
+      "tag": "0009_green_christian_walker",
+      "breakpoints": true
     }
   ]
 }

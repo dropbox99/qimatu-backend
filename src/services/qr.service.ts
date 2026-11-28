@@ -127,6 +127,7 @@ export async function rotateTableQr(tableId: string, frontendOrigin: string) {
       .insert(qrCodes)
       .values({
         tokenHash,
+        rawToken,
         orderType: "DINE_IN",
         tableId,
         label: `Table ${table.tableNumber}`,
@@ -167,6 +168,7 @@ export async function rotateChannelQr(
       .insert(qrCodes)
       .values({
         tokenHash,
+        rawToken,
         orderType,
         tableId: null,
         label,
@@ -233,10 +235,54 @@ export async function rotateAllQrCodes(frontendOrigin: string): Promise<{
   };
 }
 
+export async function ensureActiveQrTokens(frontendOrigin: string): Promise<number> {
+  const activeTables = await db
+    .select({ id: tables.id })
+    .from(tables)
+    .where(eq(tables.isActive, true));
+
+  const activeQrs = await db
+    .select({
+      orderType: qrCodes.orderType,
+      tableId: qrCodes.tableId,
+      rawToken: qrCodes.rawToken,
+    })
+    .from(qrCodes)
+    .where(eq(qrCodes.isActive, true));
+
+  const tableHasToken = new Set(
+    activeQrs
+      .filter((q) => q.orderType === "DINE_IN" && q.tableId && q.rawToken)
+      .map((q) => q.tableId!)
+  );
+  const takeawayHasToken = activeQrs.some(
+    (q) => q.orderType === "TAKEAWAY" && Boolean(q.rawToken)
+  );
+
+  let repaired = 0;
+  for (const t of activeTables) {
+    if (!tableHasToken.has(t.id)) {
+      await rotateTableQr(t.id, frontendOrigin);
+      repaired++;
+    }
+  }
+  if (!takeawayHasToken) {
+    await rotateChannelQr("TAKEAWAY", frontendOrigin);
+    repaired++;
+  }
+
+  if (repaired > 0) {
+    console.log(`[qr-rotation] Auto-initialized ${repaired} missing QR token(s) on startup.`);
+  }
+  return repaired;
+}
+
 async function checkAndRunDailyQrRotation(
   frontendOrigin: string,
   rotationHour: number
 ): Promise<void> {
+  await ensureActiveQrTokens(frontendOrigin);
+
   const now = new Date();
   const todayKey = getLocalDateKey(now);
 

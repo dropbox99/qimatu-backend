@@ -10,6 +10,7 @@ import {
   listAdminOrders,
   listPrintJobs,
   listTablesAndQr,
+  markOrderBillHanded,
   payOrder,
   printOrderBill,
   retryPrintJob,
@@ -80,6 +81,11 @@ adminRouter.patch(
     (p) => p.canAdvanceKitchen || Boolean(p.canCompleteServedOrder)
   ),
   updateOrderStatus
+);
+adminRouter.post(
+  "/orders/:id/bill-handed",
+  requireStaff(["ADMIN", "SERVER"], (p) => Boolean(p.canCompleteServedOrder)),
+  markOrderBillHanded
 );
 adminRouter.patch(
   "/order-items/:id/prepared",
