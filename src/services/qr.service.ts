@@ -80,13 +80,26 @@ export function readDemoTokenCache(): DemoQrRecord[] {
   }
 }
 
+const qrSvgCache = new Map<string, string>();
+const MAX_QR_SVG_CACHE_SIZE = 500;
+
 export async function generateQrSvg(url: string): Promise<string> {
-  return QRCode.toString(url, {
+  const cached = qrSvgCache.get(url);
+  if (cached) return cached;
+
+  const svg = await QRCode.toString(url, {
     type: "svg",
     margin: 2,
     width: 240,
     color: { dark: "#0f172a", light: "#ffffff" },
   });
+
+  if (qrSvgCache.size >= MAX_QR_SVG_CACHE_SIZE) {
+    const oldestKey = qrSvgCache.keys().next().value;
+    if (oldestKey) qrSvgCache.delete(oldestKey);
+  }
+  qrSvgCache.set(url, svg);
+  return svg;
 }
 
 export async function rotateTableQr(tableId: string, frontendOrigin: string) {

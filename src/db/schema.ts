@@ -433,6 +433,8 @@ export interface ReceiptPayload {
   taxAmount: number;
   taxLabel: string;
   discountAmount: number;
+  tipAmount?: number;
+  tipWaiterName?: string | null;
   totalAmount: number;
   payment?: {
     receiptNumber: string;

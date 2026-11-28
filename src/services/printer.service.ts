@@ -7,7 +7,9 @@ import {
   orders,
   payments,
   printJobs,
+  staffUsers,
   tables,
+  waiterTips,
   type ReceiptPayload,
 } from "../db/schema";
 import { env } from "../config/env";
@@ -145,6 +147,18 @@ export function buildEscPosBuffer(payload: ReceiptPayload, paperWidth = env.PRIN
         padTwoColumns(
           "Discount",
           `-${formatMoney(payload.discountAmount, payload.currencyCode)}`,
+          paperWidth
+        )
+      );
+    }
+    if ((payload.tipAmount ?? 0) > 0) {
+      const tipLabel = payload.tipWaiterName
+        ? `Tip (${payload.tipWaiterName})`
+        : "Waiter Tip";
+      line(
+        padTwoColumns(
+          tipLabel,
+          formatMoney(payload.tipAmount!, payload.currencyCode),
           paperWidth
         )
       );
@@ -299,6 +313,19 @@ export async function buildReceiptPayloadForOrder(
     }
   }
 
+  const [tipRow] = await db
+    .select({
+      amount: waiterTips.amount,
+      waiterName: staffUsers.name,
+    })
+    .from(waiterTips)
+    .leftJoin(staffUsers, eq(staffUsers.id, waiterTips.waiterStaffId))
+    .where(eq(waiterTips.orderId, orderId))
+    .limit(1);
+
+  const tipAmount = tipRow?.amount ?? 0;
+  const tipWaiterName = tipRow?.waiterName ?? null;
+
   return {
     cafeName: settings.cafeName,
     address: settings.address,
@@ -330,7 +357,9 @@ export async function buildReceiptPayloadForOrder(
     taxAmount: order.taxAmount,
     taxLabel: `Tax PB1 (${formatBpsPercent(settings.taxRateBps)})`,
     discountAmount: order.discountAmount,
-    totalAmount: order.totalAmount,
+    tipAmount,
+    tipWaiterName,
+    totalAmount: order.totalAmount + tipAmount,
     payment: paymentInfo,
   };
 }

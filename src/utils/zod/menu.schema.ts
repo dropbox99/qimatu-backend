@@ -10,13 +10,28 @@ export const createCategorySchema = z.object({
 
 export const updateCategorySchema = createCategorySchema.partial();
 
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .max(700_000, "Image is too large. Please upload a smaller image or use an image URL.")
+  .refine(
+    (val) =>
+      val === "" ||
+      /^https?:\/\/.+/.test(val) ||
+      /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(val),
+    "Image must be a valid http(s) URL or uploaded image."
+  )
+  .transform((val) => (val === "" ? null : val))
+  .nullable()
+  .optional();
+
 export const createMenuItemSchema = z.object({
   categoryId: z.string().uuid(),
   sku: z.string().trim().max(40).nullable().optional(),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).default(""),
   basePrice: z.number().int().nonnegative(),
-  imageUrl: z.string().trim().url().nullable().optional(),
+  imageUrl: imageUrlSchema,
   prepStation: z.enum(PREP_STATIONS).default("KITCHEN"),
   prepTimeMinutes: z.number().int().min(1).max(180).default(10),
   isAvailable: z.boolean().default(true),

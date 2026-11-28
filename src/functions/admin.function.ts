@@ -11,6 +11,7 @@ import {
   qrSessions,
   staffUsers,
   tables,
+  waiterTips,
   zones,
 } from "../db/schema";
 import { env } from "../config/env";
@@ -385,7 +386,14 @@ export async function payOrder(req: Request, res: Response, next: NextFunction) 
       return;
     }
 
-    const finalAmountDue = Math.max(0, order.totalAmount - body.discountAmount);
+    const [orderTip] = await db
+      .select({ amount: waiterTips.amount })
+      .from(waiterTips)
+      .where(eq(waiterTips.orderId, order.id))
+      .limit(1);
+
+    const tipAmount = orderTip?.amount ?? 0;
+    const finalAmountDue = Math.max(0, order.totalAmount - body.discountAmount) + tipAmount;
     const amountTendered =
       body.method === "CASH" ? (body.amountTendered ?? finalAmountDue) : finalAmountDue;
 
@@ -510,10 +518,12 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
         billPrintedAt: orders.billPrintedAt,
         servedByStaffId: orders.servedByStaffId,
         assignedWaiterName: staffUsers.name,
+        tipAmount: waiterTips.amount,
         createdAt: orders.createdAt,
       })
       .from(orders)
       .leftJoin(staffUsers, eq(staffUsers.id, orders.servedByStaffId))
+      .leftJoin(waiterTips, eq(waiterTips.orderId, orders.id))
       .where(
         and(
           ne(orders.status, "CANCELLED"),
@@ -568,7 +578,15 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
                 orderNumber: activeOrd.orderNumber,
                 status: activeOrd.status,
                 paymentStatus: activeOrd.paymentStatus,
-                totalFormatted: formatMoney(activeOrd.totalAmount, currencyCode),
+                tipAmount: activeOrd.tipAmount ?? 0,
+                tipFormatted:
+                  (activeOrd.tipAmount ?? 0) > 0
+                    ? formatMoney(activeOrd.tipAmount!, currencyCode)
+                    : null,
+                totalFormatted: formatMoney(
+                  activeOrd.totalAmount + (activeOrd.tipAmount ?? 0),
+                  currencyCode
+                ),
                 billPrintedAt: activeOrd.billPrintedAt?.toISOString() ?? null,
                 assignedWaiterStaffId: activeOrd.servedByStaffId ?? null,
                 assignedWaiterName: activeOrd.assignedWaiterName ?? null,
