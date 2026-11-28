@@ -3,7 +3,6 @@ import type { NextFunction, Request, Response } from "express";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { db } from "../db";
 import { payments, roles, staffUsers } from "../db/schema";
-import { decryptSecret, encryptSecret } from "../utils/common";
 import { uuidParamSchema } from "../utils/zod/admin.schema";
 import {
   createRoleSchema,
@@ -184,9 +183,8 @@ export async function deleteRole(req: Request, res: Response, next: NextFunction
   }
 }
 
-export async function listStaffUsers(req: Request, res: Response, next: NextFunction) {
+export async function listStaffUsers(_req: Request, res: Response, next: NextFunction) {
   try {
-    const callerIsAdmin = req.staff?.role === "ADMIN";
     const [allRoles, rows] = await Promise.all([
       db.select().from(roles).orderBy(asc(roles.name)),
       db
@@ -194,7 +192,6 @@ export async function listStaffUsers(req: Request, res: Response, next: NextFunc
           id: staffUsers.id,
           name: staffUsers.name,
           username: staffUsers.username,
-          passwordEnc: staffUsers.passwordEnc,
           role: staffUsers.role,
           roleId: staffUsers.roleId,
           roleName: roles.name,
@@ -209,11 +206,7 @@ export async function listStaffUsers(req: Request, res: Response, next: NextFunc
 
     res.json({
       roles: allRoles,
-      staff: rows.map(({ passwordEnc, ...u }) => ({
-        ...u,
-        // Never leak decrypted credentials to non-ADMIN staff managers
-        password: callerIsAdmin ? decryptSecret(passwordEnc) : null,
-      })),
+      staff: rows,
     });
   } catch (err) {
     next(err);
@@ -258,7 +251,6 @@ export async function createStaffUser(req: Request, res: Response, next: NextFun
     }
 
     const pinHash = await bcrypt.hash(body.password, 10);
-    const passwordEnc = encryptSecret(body.password);
 
     const [created] = await db
       .insert(staffUsers)
@@ -266,7 +258,7 @@ export async function createStaffUser(req: Request, res: Response, next: NextFun
         name: body.name,
         username: body.username,
         pinHash,
-        passwordEnc,
+        passwordEnc: null,
         role: roleRow.code,
         roleId: roleRow.id,
         isActive: body.isActive,
@@ -286,7 +278,6 @@ export async function createStaffUser(req: Request, res: Response, next: NextFun
         ...created,
         roleName: roleRow.name,
         roleDescription: roleRow.description,
-        password: body.password,
       },
     });
   } catch (err) {
@@ -391,7 +382,7 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
     if (body.isActive !== undefined) updates.isActive = body.isActive;
     if (body.password) {
       updates.pinHash = await bcrypt.hash(body.password, 10);
-      updates.passwordEnc = encryptSecret(body.password);
+      updates.passwordEnc = null;
     }
 
     const [updated] = await db
@@ -402,7 +393,6 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
         id: staffUsers.id,
         name: staffUsers.name,
         username: staffUsers.username,
-        passwordEnc: staffUsers.passwordEnc,
         role: staffUsers.role,
         roleId: staffUsers.roleId,
         isActive: staffUsers.isActive,
@@ -414,12 +404,8 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
       return;
     }
 
-    const { passwordEnc, ...safeUser } = updated;
     res.json({
-      staff: {
-        ...safeUser,
-        password: callerIsAdmin ? decryptSecret(passwordEnc) : null,
-      },
+      staff: updated,
     });
   } catch (err) {
     next(err);

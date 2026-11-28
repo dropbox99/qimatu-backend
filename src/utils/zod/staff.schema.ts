@@ -14,7 +14,7 @@ const usernameSchema = z
 export const createStaffSchema = z.object({
   name: z.string().trim().min(2, "Full name must be at least 2 characters.").max(80),
   username: usernameSchema,
-  password: z.string().min(4, "Password must be at least 4 characters.").max(64),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(64),
   roleId: z.string().uuid("Please select a valid role."),
   isActive: z.boolean().default(true),
 });
@@ -22,7 +22,7 @@ export const createStaffSchema = z.object({
 export const updateStaffSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   username: usernameSchema.optional(),
-  password: z.string().min(4, "Password must be at least 4 characters.").max(64).optional(),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(64).optional(),
   roleId: z.string().uuid().optional(),
   isActive: z.boolean().optional(),
 });
