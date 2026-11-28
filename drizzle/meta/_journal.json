@@ -50,6 +50,20 @@
       "when": 1795814118798,
       "tag": "0006_previous_marvel_zombies",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795881475586,
+      "tag": "0007_spotty_scorpion",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795884663546,
+      "tag": "0008_parched_star_brand",
+      "breakpoints": true
     }
   ]
 }

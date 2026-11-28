@@ -1,0 +1,1 @@
+ALTER TABLE "payments" ALTER COLUMN "cashier_staff_id" DROP NOT NULL;

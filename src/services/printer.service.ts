@@ -15,6 +15,7 @@ import {
 import { env } from "../config/env";
 import { formatBpsPercent, formatMoney } from "../utils/common";
 import { getCafeSettingsRow } from "./pricing.service";
+import { generateQrSvg } from "./qr.service";
 import { eventHub } from "./events.service";
 
 // Standard ESC/POS control byte sequences
@@ -325,6 +326,8 @@ export async function buildReceiptPayloadForOrder(
 
   const tipAmount = tipRow?.amount ?? 0;
   const tipWaiterName = tipRow?.waiterName ?? null;
+  const payQrUrl = null;
+  const payQrSvg = null;
 
   return {
     cafeName: settings.cafeName,
@@ -360,6 +363,8 @@ export async function buildReceiptPayloadForOrder(
     tipAmount,
     tipWaiterName,
     totalAmount: order.totalAmount + tipAmount,
+    payQrUrl,
+    payQrSvg,
     payment: paymentInfo,
   };
 }

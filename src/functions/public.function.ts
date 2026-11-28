@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../db";
 import {
   menuCategories,
@@ -38,6 +38,7 @@ import {
 import { QR_COOKIE_NAME } from "../utils/constants";
 import {
   activateQrSchema,
+  confirmOrderReceivedSchema,
   createOrderSchema,
   quoteOrderSchema,
 } from "../utils/zod/public.schema";
@@ -85,8 +86,24 @@ export async function getSession(req: Request, res: Response, next: NextFunction
     const session = await getActiveQrSessionFromCookie(rawCookie);
     const settings = await getCafeSettingsRow();
 
+    let activeOrderNumber: string | null = null;
+    if (session) {
+      const [latestOrder] = await db
+        .select({ orderNumber: orders.orderNumber })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.sessionId, session.sessionId),
+            ne(orders.status, "CANCELLED")
+          )
+        )
+        .orderBy(desc(orders.createdAt))
+        .limit(1);
+      activeOrderNumber = latestOrder?.orderNumber ?? null;
+    }
+
     res.json({
-      session,
+      session: session ? { ...session, activeOrderNumber } : null,
       cafe: {
         name: settings.cafeName,
         currencyCode: settings.currencyCode.trim(),
@@ -262,6 +279,7 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
           orderType: session.orderType,
           tableId: session.tableId,
           servedByStaffId: session.waiterStaffId ?? null,
+          preferredPaymentMethod: parsed.preferredPaymentMethod ?? null,
           status: "PENDING",
           paymentStatus: "UNPAID",
           customerName: parsed.customerName ?? session.customerName ?? null,
@@ -386,7 +404,9 @@ export async function getOrderByNumber(req: Request, res: Response, next: NextFu
         totalAmount: orders.totalAmount,
         billPrintedAt: orders.billPrintedAt,
         readyAt: orders.readyAt,
+        servedAt: orders.servedAt,
         completedAt: orders.completedAt,
+        preferredPaymentMethod: orders.preferredPaymentMethod,
         createdAt: orders.createdAt,
         tableNumber: tables.tableNumber,
         servedByName: staffUsers.name,
@@ -406,6 +426,7 @@ export async function getOrderByNumber(req: Request, res: Response, next: NextFu
       .select({
         id: waiterTips.id,
         amount: waiterTips.amount,
+        rating: waiterTips.rating,
         note: waiterTips.note,
         createdAt: waiterTips.createdAt,
       })
@@ -417,18 +438,119 @@ export async function getOrderByNumber(req: Request, res: Response, next: NextFu
     res.json({
       order: {
         ...hydrated,
+        servedAt: rows[0].servedAt?.toISOString() ?? null,
+        preferredPaymentMethod: rows[0].preferredPaymentMethod ?? null,
         servedByName: rows[0].servedByName ?? null,
         tip: existingTip
           ? {
               id: existingTip.id,
               amount: existingTip.amount,
               amountFormatted: formatMoney(existingTip.amount, currencyCode),
+              rating: existingTip.rating ?? null,
               note: existingTip.note,
               createdAt: existingTip.createdAt.toISOString(),
             }
           : null,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function confirmOrderReceived(req: Request, res: Response, next: NextFunction) {
+  try {
+    const rawCookie = req.cookies?.[QR_COOKIE_NAME] as string | undefined;
+    const sessionId = verifySignedValue(rawCookie);
+    if (!sessionId) {
+      res.status(401).json({
+        error: "QR_SESSION_REQUIRED",
+        message: "Please confirm your order from the device that placed it.",
+      });
+      return;
+    }
+
+    const body = confirmOrderReceivedSchema.parse(req.body ?? {});
+    const orderNumber = getParamString(req.params.orderNumber);
+
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.orderNumber, orderNumber), eq(orders.sessionId, sessionId)))
+      .limit(1);
+
+    if (!order) {
+      res.status(404).json({ error: "ORDER_NOT_FOUND", message: "Order not found." });
+      return;
+    }
+
+    if (order.status === "COMPLETED") {
+      res.json({ ok: true, alreadyCompleted: true });
+      return;
+    }
+
+    if (order.status !== "SERVED") {
+      res.status(400).json({
+        error: "ORDER_NOT_SERVED",
+        message: "You can confirm receipt once your waiter has served the order to your table.",
+      });
+      return;
+    }
+
+    const now = new Date();
+    const tipAmount = body.tipAmount ?? 0;
+    const hasRatingOrTip = Boolean(body.rating) || tipAmount > 0;
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(orders)
+        .set({
+          status: "COMPLETED",
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      await tx.insert(orderStatusLogs).values({
+        orderId: order.id,
+        fromStatus: "SERVED",
+        toStatus: "COMPLETED",
+        changedByStaffId: null,
+        note: "Guest confirmed order received",
+      });
+
+      if (hasRatingOrTip && order.servedByStaffId) {
+        const [existingTip] = await tx
+          .select({ id: waiterTips.id })
+          .from(waiterTips)
+          .where(eq(waiterTips.orderId, order.id))
+          .limit(1);
+
+        if (!existingTip) {
+          await tx.insert(waiterTips).values({
+            orderId: order.id,
+            waiterStaffId: order.servedByStaffId,
+            amount: tipAmount,
+            rating: body.rating ?? null,
+            note: body.note || null,
+          });
+        }
+      }
+    });
+
+    eventHub.broadcast(
+      "order.status_changed",
+      {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        fromStatus: "SERVED",
+        toStatus: "COMPLETED",
+        paymentStatus: order.paymentStatus,
+      },
+      order.orderNumber
+    );
+
+    res.json({ ok: true, status: "COMPLETED" });
   } catch (err) {
     next(err);
   }

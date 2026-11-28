@@ -6,6 +6,7 @@ import { ZodError } from "zod";
 import { env } from "./config/env";
 import { publicRouter } from "./routes/public.routes";
 import { adminRouter } from "./routes/admin.routes";
+import { handleMidtransWebhook } from "./functions/midtrans.function";
 import { apiGeneralLimiter, verifyOriginCsrf } from "./utils/security";
 
 export function createApp() {
@@ -36,6 +37,9 @@ export function createApp() {
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Midtrans server-to-server webhook (verified via SHA-512 signature_key, no browser Origin)
+  app.post("/api/webhooks/midtrans", handleMidtransWebhook);
 
   app.use("/api", apiGeneralLimiter, verifyOriginCsrf);
   app.use("/api", publicRouter);

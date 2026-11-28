@@ -8,6 +8,7 @@ import {
 import {
   activateQr,
   clearSession,
+  confirmOrderReceived,
   createOrder,
   getMenu,
   getOrderByNumber,
@@ -21,6 +22,7 @@ import {
   listSessionInquiries,
 } from "../functions/inquiry.function";
 import { createOrderTip } from "../functions/tip.function";
+import { createCustomerMidtransSnap } from "../functions/midtrans.function";
 
 export const publicRouter = Router();
 
@@ -35,7 +37,17 @@ publicRouter.get("/menu", requireQrSession, getMenu);
 publicRouter.post("/orders/quote", requireQrSession, quoteOrder);
 publicRouter.post("/orders", requireQrSession, orderCreateLimiter, createOrder);
 publicRouter.get("/orders/:orderNumber", getOrderByNumber);
+publicRouter.post(
+  "/orders/:orderNumber/confirm-received",
+  inquiryCreateLimiter,
+  confirmOrderReceived
+);
 publicRouter.post("/orders/:orderNumber/tip", inquiryCreateLimiter, createOrderTip);
+publicRouter.post(
+  "/orders/:orderNumber/midtrans/snap",
+  inquiryCreateLimiter,
+  createCustomerMidtransSnap
+);
 
 // Customer Inquiries & Table Calls
 publicRouter.get("/inquiries", requireQrSession, listSessionInquiries);

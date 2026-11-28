@@ -301,7 +301,9 @@ export const orders = pgTable(
     totalAmount: integer("total_amount").notNull(),
     billPrintedAt: timestamp("bill_printed_at", { withTimezone: true }),
     readyAt: timestamp("ready_at", { withTimezone: true }),
+    servedAt: timestamp("served_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    preferredPaymentMethod: varchar("preferred_payment_method", { length: 20 }),
     servedByStaffId: uuid("served_by_staff_id").references(() => staffUsers.id, {
       onDelete: "set null",
     }),
@@ -394,9 +396,9 @@ export const payments = pgTable(
     amountTendered: integer("amount_tendered").notNull(),
     changeAmount: integer("change_amount").notNull().default(0),
     referenceCode: varchar("reference_code", { length: 100 }),
-    cashierStaffId: uuid("cashier_staff_id")
-      .notNull()
-      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    cashierStaffId: uuid("cashier_staff_id").references(() => staffUsers.id, {
+      onDelete: "restrict",
+    }),
     paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_payments_order_id").on(table.orderId)]
@@ -436,6 +438,8 @@ export interface ReceiptPayload {
   tipAmount?: number;
   tipWaiterName?: string | null;
   totalAmount: number;
+  payQrUrl?: string | null;
+  payQrSvg?: string | null;
   payment?: {
     receiptNumber: string;
     method: string;
@@ -517,12 +521,13 @@ export const waiterTips = pgTable(
     waiterStaffId: uuid("waiter_staff_id")
       .notNull()
       .references(() => staffUsers.id, { onDelete: "restrict" }),
-    amount: integer("amount").notNull(),
+    amount: integer("amount").notNull().default(0),
+    rating: integer("rating"),
     note: text("note"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    check("waiter_tips_amount_positive", sql`${table.amount} > 0`),
+    check("waiter_tips_amount_non_negative", sql`${table.amount} >= 0`),
     index("idx_waiter_tips_waiter_staff_id").on(table.waiterStaffId),
     index("idx_waiter_tips_created_at").on(table.createdAt),
   ]

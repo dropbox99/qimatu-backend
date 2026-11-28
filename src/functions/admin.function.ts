@@ -176,17 +176,26 @@ export async function updateOrderStatus(req: Request, res: Response, next: NextF
     }
 
     const staffRole = req.staff!.role;
-    if ((staffRole === "BARISTA" || staffRole === "KITCHEN") && body.status === "COMPLETED") {
+    if (
+      (staffRole === "BARISTA" || staffRole === "KITCHEN") &&
+      (body.status === "SERVED" || body.status === "COMPLETED")
+    ) {
       res.status(403).json({
         error: "FORBIDDEN",
-        message: "Kitchen and Barista can only advance orders up to READY. Waiter marks orders COMPLETED after serving.",
+        message: "Kitchen and Barista can only advance orders up to READY. Waiter serves orders to the table.",
       });
       return;
     }
-    if (staffRole === "SERVER" && !(existing.status === "READY" && body.status === "COMPLETED")) {
+    if (
+      staffRole === "SERVER" &&
+      !(
+        (existing.status === "READY" && body.status === "SERVED") ||
+        (existing.status === "SERVED" && body.status === "COMPLETED")
+      )
+    ) {
       res.status(403).json({
         error: "FORBIDDEN",
-        message: "Waiter (Staff) can only mark READY orders as COMPLETED after serving.",
+        message: "Waiter (Staff) can mark READY orders as SERVED or complete SERVED orders.",
       });
       return;
     }
@@ -218,23 +227,12 @@ export async function updateOrderStatus(req: Request, res: Response, next: NextF
       }
     }
 
-    if (
-      existing.orderType === "DINE_IN" &&
-      body.status === "COMPLETED" &&
-      (!body.servedConfirmed || !body.billHandedConfirmed)
-    ) {
-      res.status(400).json({
-        error: "COMPLETION_CHECKLIST_REQUIRED",
-        message:
-          "Before completing a Dine-In order, confirm both: (1) order served to the table and (2) bill receipt handed to the customer.",
-      });
-      return;
-    }
-
     const logNote =
       body.note ??
-      (existing.orderType === "DINE_IN" && body.status === "COMPLETED"
-        ? "Verified: order served to table & bill receipt handed to customer"
+      (existing.orderType === "DINE_IN" && body.status === "SERVED"
+        ? "Order served to table — awaiting guest confirmation"
+        : existing.orderType === "DINE_IN" && body.status === "COMPLETED"
+        ? "Order completed by staff"
         : null);
 
     const now = new Date();
@@ -244,9 +242,11 @@ export async function updateOrderStatus(req: Request, res: Response, next: NextF
         .set({
           status: body.status,
           readyAt: body.status === "READY" ? now : existing.readyAt,
+          servedAt: body.status === "SERVED" ? now : existing.servedAt,
           completedAt: body.status === "COMPLETED" ? now : existing.completedAt,
           servedByStaffId:
-            body.status === "COMPLETED" && existing.orderType === "DINE_IN"
+            (body.status === "SERVED" || body.status === "COMPLETED") &&
+            existing.orderType === "DINE_IN"
               ? existing.servedByStaffId ?? req.staff!.id
               : existing.servedByStaffId,
           updatedAt: now,
@@ -545,6 +545,7 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
         billPrintedAt: orders.billPrintedAt,
         servedByStaffId: orders.servedByStaffId,
         assignedWaiterName: staffUsers.name,
+        preferredPaymentMethod: orders.preferredPaymentMethod,
         tipAmount: waiterTips.amount,
         createdAt: orders.createdAt,
       })
@@ -615,6 +616,7 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
                   currencyCode
                 ),
                 billPrintedAt: activeOrd.billPrintedAt?.toISOString() ?? null,
+                preferredPaymentMethod: activeOrd.preferredPaymentMethod ?? null,
                 assignedWaiterStaffId: activeOrd.servedByStaffId ?? null,
                 assignedWaiterName: activeOrd.assignedWaiterName ?? null,
               }

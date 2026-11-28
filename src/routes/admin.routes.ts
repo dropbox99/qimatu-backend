@@ -48,6 +48,7 @@ import {
   updateStaffUser,
 } from "../functions/staff.function";
 import { getTipAccumulation } from "../functions/tip.function";
+import { createAdminMidtransQris } from "../functions/midtrans.function";
 
 export const adminRouter = Router();
 
@@ -89,6 +90,11 @@ adminRouter.post(
   "/orders/:id/pay",
   requireStaff(["ADMIN", "CASHIER"], (p) => p.canPayOrder),
   payOrder
+);
+adminRouter.post(
+  "/orders/:id/midtrans/qris",
+  requireStaff(["ADMIN", "CASHIER"], (p) => p.canPayOrder),
+  createAdminMidtransQris
 );
 
 // Floor Zones, Tables & QR Code Management

@@ -151,6 +151,7 @@ export async function getTipAccumulation(req: Request, res: Response, next: Next
       .select({
         id: waiterTips.id,
         amount: waiterTips.amount,
+        rating: waiterTips.rating,
         note: waiterTips.note,
         createdAt: waiterTips.createdAt,
         waiterId: staffUsers.id,
@@ -175,23 +176,39 @@ export async function getTipAccumulation(req: Request, res: Response, next: Next
         waiterUsername: string;
         tipCount: number;
         totalAmount: number;
+        ratingSum: number;
+        ratingCount: number;
       }
     >();
 
     let grandTotal = 0;
+    let totalTipsCount = 0;
+    let overallRatingSum = 0;
+    let overallRatingCount = 0;
     for (const r of rows) {
       grandTotal += r.amount;
+      if (r.amount > 0) totalTipsCount += 1;
+      if (typeof r.rating === "number") {
+        overallRatingSum += r.rating;
+        overallRatingCount += 1;
+      }
       const existing = waiterMap.get(r.waiterId);
       if (existing) {
-        existing.tipCount += 1;
+        if (r.amount > 0) existing.tipCount += 1;
         existing.totalAmount += r.amount;
+        if (typeof r.rating === "number") {
+          existing.ratingSum += r.rating;
+          existing.ratingCount += 1;
+        }
       } else {
         waiterMap.set(r.waiterId, {
           waiterId: r.waiterId,
           waiterName: r.waiterName,
           waiterUsername: r.waiterUsername,
-          tipCount: 1,
+          tipCount: r.amount > 0 ? 1 : 0,
           totalAmount: r.amount,
+          ratingSum: typeof r.rating === "number" ? r.rating : 0,
+          ratingCount: typeof r.rating === "number" ? 1 : 0,
         });
       }
     }
@@ -200,16 +217,25 @@ export async function getTipAccumulation(req: Request, res: Response, next: Next
       .sort((a, b) => b.totalAmount - a.totalAmount)
       .map((w) => {
         const avg = w.tipCount > 0 ? Math.round(w.totalAmount / w.tipCount) : 0;
+        const averageRating =
+          w.ratingCount > 0 ? Number((w.ratingSum / w.ratingCount).toFixed(1)) : null;
         return {
-          ...w,
+          waiterId: w.waiterId,
+          waiterName: w.waiterName,
+          waiterUsername: w.waiterUsername,
+          tipCount: w.tipCount,
+          totalAmount: w.totalAmount,
           totalFormatted: formatMoney(w.totalAmount, currencyCode),
           averageAmount: avg,
           averageFormatted: formatMoney(avg, currencyCode),
+          averageRating,
+          ratingCount: w.ratingCount,
         };
       });
 
-    const totalTipsCount = rows.length;
     const averageAmount = totalTipsCount > 0 ? Math.round(grandTotal / totalTipsCount) : 0;
+    const averageRating =
+      overallRatingCount > 0 ? Number((overallRatingSum / overallRatingCount).toFixed(1)) : null;
 
     res.json({
       scope: staffRole === "SERVER" ? "SELF" : "ALL",
@@ -219,6 +245,8 @@ export async function getTipAccumulation(req: Request, res: Response, next: Next
       totalFormatted: formatMoney(grandTotal, currencyCode),
       averageAmount,
       averageFormatted: formatMoney(averageAmount, currencyCode),
+      averageRating,
+      ratingCount: overallRatingCount,
       waiters,
       tips: rows.map((r) => ({
         id: r.id,
@@ -230,6 +258,7 @@ export async function getTipAccumulation(req: Request, res: Response, next: Next
         waiterUsername: r.waiterUsername,
         amount: r.amount,
         amountFormatted: formatMoney(r.amount, currencyCode),
+        rating: r.rating ?? null,
         note: r.note,
         createdAt: r.createdAt.toISOString(),
       })),

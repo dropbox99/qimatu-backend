@@ -22,6 +22,13 @@ const envSchema = z
     PRINTER_PAPER_WIDTH: z.coerce.number().int().min(28).max(48).default(32),
     PRINTER_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
     QR_DAILY_ROTATION_HOUR: z.coerce.number().int().min(0).max(23).default(0),
+    MIDTRANS_SERVER_KEY: z.string().trim().optional(),
+    MIDTRANS_CLIENT_KEY: z.string().trim().optional(),
+    MIDTRANS_WEBHOOK_SECRET: z.string().trim().optional(),
+    MIDTRANS_IS_PRODUCTION: z
+      .string()
+      .transform((v) => v === "true")
+      .default("false"),
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV === "production") {
