@@ -312,6 +312,7 @@ export async function toggleOrderItemPrepared(
         orderId: orderItems.orderId,
         prepStation: orderItems.prepStation,
         orderNumber: orders.orderNumber,
+        orderStatus: orders.status,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orders.id, orderItems.orderId))
@@ -320,6 +321,14 @@ export async function toggleOrderItemPrepared(
 
     if (!item) {
       res.status(404).json({ error: "ORDER_ITEM_NOT_FOUND", message: "Order item not found." });
+      return;
+    }
+
+    if (item.orderStatus !== "PREPARING") {
+      res.status(400).json({
+        error: "ORDER_NOT_PREPARING",
+        message: "Items can only be checked off while the order is in PREPARING status.",
+      });
       return;
     }
 
@@ -383,6 +392,24 @@ export async function payOrder(req: Request, res: Response, next: NextFunction) 
     }
     if (order.status === "CANCELLED") {
       res.status(400).json({ error: "ORDER_CANCELLED", message: "Cannot pay a cancelled order." });
+      return;
+    }
+    if (order.orderType === "DINE_IN" && order.status !== "COMPLETED") {
+      res.status(400).json({
+        error: "ORDER_NOT_COMPLETED",
+        message: "Dine-In orders can only be marked as paid after the order is COMPLETED.",
+      });
+      return;
+    }
+    if (
+      order.orderType === "TAKEAWAY" &&
+      order.status !== "READY" &&
+      order.status !== "COMPLETED"
+    ) {
+      res.status(400).json({
+        error: "ORDER_NOT_READY",
+        message: "Take-Away orders can only be marked as paid once READY or COMPLETED.",
+      });
       return;
     }
 
