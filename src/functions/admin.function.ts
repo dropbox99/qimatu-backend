@@ -189,6 +189,17 @@ export async function updateOrderStatus(req: Request, res: Response, next: NextF
       });
       return;
     }
+    if (
+      staffRole === "SERVER" &&
+      existing.servedByStaffId &&
+      existing.servedByStaffId !== req.staff!.id
+    ) {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "This table order is assigned to another waiter.",
+      });
+      return;
+    }
 
     if (body.status === "READY") {
       const itemsForOrder = await db
@@ -235,7 +246,7 @@ export async function updateOrderStatus(req: Request, res: Response, next: NextF
           completedAt: body.status === "COMPLETED" ? now : existing.completedAt,
           servedByStaffId:
             body.status === "COMPLETED" && existing.orderType === "DINE_IN"
-              ? req.staff!.id
+              ? existing.servedByStaffId ?? req.staff!.id
               : existing.servedByStaffId,
           updatedAt: now,
         })
@@ -497,9 +508,12 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
         paymentStatus: orders.paymentStatus,
         totalAmount: orders.totalAmount,
         billPrintedAt: orders.billPrintedAt,
+        servedByStaffId: orders.servedByStaffId,
+        assignedWaiterName: staffUsers.name,
         createdAt: orders.createdAt,
       })
       .from(orders)
+      .leftJoin(staffUsers, eq(staffUsers.id, orders.servedByStaffId))
       .where(
         and(
           ne(orders.status, "CANCELLED"),
@@ -556,6 +570,8 @@ export async function listTablesAndQr(req: Request, res: Response, next: NextFun
                 paymentStatus: activeOrd.paymentStatus,
                 totalFormatted: formatMoney(activeOrd.totalAmount, currencyCode),
                 billPrintedAt: activeOrd.billPrintedAt?.toISOString() ?? null,
+                assignedWaiterStaffId: activeOrd.servedByStaffId ?? null,
+                assignedWaiterName: activeOrd.assignedWaiterName ?? null,
               }
             : null,
           qrUrl,

@@ -261,6 +261,7 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
           sessionId: session.sessionId,
           orderType: session.orderType,
           tableId: session.tableId,
+          servedByStaffId: session.waiterStaffId ?? null,
           status: "PENDING",
           paymentStatus: "UNPAID",
           customerName: parsed.customerName ?? session.customerName ?? null,
