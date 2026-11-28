@@ -21,8 +21,24 @@ export async function listRoles(_req: Request, res: Response, next: NextFunction
   }
 }
 
+function isPrivilegedRole(role: typeof roles.$inferSelect): boolean {
+  return (
+    role.code === "ADMIN" ||
+    Boolean(role.permissions?.canAccessDatabase) ||
+    Boolean(role.permissions?.canManageStaff)
+  );
+}
+
 export async function createRole(req: Request, res: Response, next: NextFunction) {
   try {
+    if (req.staff?.role !== "ADMIN") {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Only ADMIN accounts can create roles.",
+      });
+      return;
+    }
+
     const body = createRoleSchema.parse(req.body);
 
     const existing = await db
@@ -67,6 +83,14 @@ export async function createRole(req: Request, res: Response, next: NextFunction
 
 export async function updateRole(req: Request, res: Response, next: NextFunction) {
   try {
+    if (req.staff?.role !== "ADMIN") {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Only ADMIN accounts can modify roles.",
+      });
+      return;
+    }
+
     const id = uuidParamSchema.parse(req.params.id);
     const body = updateRoleSchema.parse(req.body);
 
@@ -115,6 +139,14 @@ export async function updateRole(req: Request, res: Response, next: NextFunction
 
 export async function deleteRole(req: Request, res: Response, next: NextFunction) {
   try {
+    if (req.staff?.role !== "ADMIN") {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Only ADMIN accounts can delete roles.",
+      });
+      return;
+    }
+
     const id = uuidParamSchema.parse(req.params.id);
 
     const [existing] = await db.select().from(roles).where(eq(roles.id, id)).limit(1);
@@ -152,8 +184,9 @@ export async function deleteRole(req: Request, res: Response, next: NextFunction
   }
 }
 
-export async function listStaffUsers(_req: Request, res: Response, next: NextFunction) {
+export async function listStaffUsers(req: Request, res: Response, next: NextFunction) {
   try {
+    const callerIsAdmin = req.staff?.role === "ADMIN";
     const [allRoles, rows] = await Promise.all([
       db.select().from(roles).orderBy(asc(roles.name)),
       db
@@ -178,7 +211,8 @@ export async function listStaffUsers(_req: Request, res: Response, next: NextFun
       roles: allRoles,
       staff: rows.map(({ passwordEnc, ...u }) => ({
         ...u,
-        password: decryptSecret(passwordEnc),
+        // Never leak decrypted credentials to non-ADMIN staff managers
+        password: callerIsAdmin ? decryptSecret(passwordEnc) : null,
       })),
     });
   } catch (err) {
@@ -198,6 +232,14 @@ export async function createStaffUser(req: Request, res: Response, next: NextFun
 
     if (!roleRow) {
       res.status(400).json({ error: "INVALID_ROLE", message: "Selected role does not exist." });
+      return;
+    }
+
+    if (req.staff?.role !== "ADMIN" && isPrivilegedRole(roleRow)) {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Only ADMIN accounts can create privileged or ADMIN staff accounts.",
+      });
       return;
     }
 
@@ -256,6 +298,26 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
   try {
     const id = uuidParamSchema.parse(req.params.id);
     const body = updateStaffSchema.parse(req.body);
+    const callerIsAdmin = req.staff?.role === "ADMIN";
+
+    const [existingUser] = await db
+      .select()
+      .from(staffUsers)
+      .where(eq(staffUsers.id, id))
+      .limit(1);
+
+    if (!existingUser) {
+      res.status(404).json({ error: "STAFF_NOT_FOUND", message: "Staff account not found." });
+      return;
+    }
+
+    if (!callerIsAdmin && existingUser.role === "ADMIN") {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Only ADMIN accounts can modify an ADMIN user.",
+      });
+      return;
+    }
 
     let targetRole: typeof roles.$inferSelect | null = null;
     if (body.roleId) {
@@ -269,6 +331,13 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
         res.status(400).json({ error: "INVALID_ROLE", message: "Selected role does not exist." });
         return;
       }
+      if (!callerIsAdmin && isPrivilegedRole(foundRole)) {
+        res.status(403).json({
+          error: "FORBIDDEN",
+          message: "Only ADMIN accounts can assign ADMIN or privileged roles.",
+        });
+        return;
+      }
       targetRole = foundRole;
     }
 
@@ -276,11 +345,18 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
       if (body.isActive === false) {
         res.status(400).json({
           error: "CANNOT_DEACTIVATE_SELF",
-          message: "You cannot deactivate your own admin account.",
+          message: "You cannot deactivate your own account.",
         });
         return;
       }
-      if (targetRole && targetRole.code !== "ADMIN") {
+      if (!callerIsAdmin && targetRole && targetRole.id !== existingUser.roleId) {
+        res.status(403).json({
+          error: "FORBIDDEN",
+          message: "You cannot change your own role.",
+        });
+        return;
+      }
+      if (callerIsAdmin && targetRole && targetRole.code !== "ADMIN") {
         res.status(400).json({
           error: "CANNOT_DEMOTE_SELF",
           message: "You cannot remove the ADMIN role from your own account.",
@@ -342,7 +418,7 @@ export async function updateStaffUser(req: Request, res: Response, next: NextFun
     res.json({
       staff: {
         ...safeUser,
-        password: decryptSecret(passwordEnc),
+        password: callerIsAdmin ? decryptSecret(passwordEnc) : null,
       },
     });
   } catch (err) {
@@ -358,6 +434,25 @@ export async function deleteStaffUser(req: Request, res: Response, next: NextFun
       res.status(400).json({
         error: "CANNOT_DELETE_SELF",
         message: "You cannot delete your own active account.",
+      });
+      return;
+    }
+
+    const [existingUser] = await db
+      .select({ id: staffUsers.id, role: staffUsers.role })
+      .from(staffUsers)
+      .where(eq(staffUsers.id, id))
+      .limit(1);
+
+    if (!existingUser) {
+      res.status(404).json({ error: "STAFF_NOT_FOUND", message: "Staff account not found." });
+      return;
+    }
+
+    if (req.staff?.role !== "ADMIN" && existingUser.role === "ADMIN") {
+      res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Only ADMIN accounts can delete an ADMIN user.",
       });
       return;
     }

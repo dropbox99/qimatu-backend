@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireStaff } from "../services/auth.service";
-import { staffLoginLimiter } from "../utils/security";
+import { staffLoginLimiter, staffLoginUsernameLimiter } from "../utils/security";
 import {
   createTable,
   createZone,
@@ -54,7 +54,7 @@ import { createAdminMidtransQris } from "../functions/midtrans.function";
 export const adminRouter = Router();
 
 // Staff Auth
-adminRouter.post("/auth/login", staffLoginLimiter, staffLogin);
+adminRouter.post("/auth/login", staffLoginLimiter, staffLoginUsernameLimiter, staffLogin);
 adminRouter.post("/auth/logout", staffLogout);
 adminRouter.get("/auth/me", requireStaff(), getCurrentStaff);
 
@@ -235,11 +235,12 @@ adminRouter.get(
   getTipAccumulation
 );
 
-// Roles & Staff Account Management (Admin / canManageStaff)
+// Roles & Staff Account Management
+// Role mutations are strictly ADMIN-only to prevent privilege escalation.
 adminRouter.get("/roles", requireStaff(["ADMIN"], (p) => p.canManageStaff), listRoles);
-adminRouter.post("/roles", requireStaff(["ADMIN"], (p) => p.canManageStaff), createRole);
-adminRouter.patch("/roles/:id", requireStaff(["ADMIN"], (p) => p.canManageStaff), updateRole);
-adminRouter.delete("/roles/:id", requireStaff(["ADMIN"], (p) => p.canManageStaff), deleteRole);
+adminRouter.post("/roles", requireStaff(["ADMIN"]), createRole);
+adminRouter.patch("/roles/:id", requireStaff(["ADMIN"]), updateRole);
+adminRouter.delete("/roles/:id", requireStaff(["ADMIN"]), deleteRole);
 adminRouter.get("/staff", requireStaff(["ADMIN"], (p) => p.canManageStaff), listStaffUsers);
 adminRouter.post("/staff", requireStaff(["ADMIN"], (p) => p.canManageStaff), createStaffUser);
 adminRouter.patch("/staff/:id", requireStaff(["ADMIN"], (p) => p.canManageStaff), updateStaffUser);

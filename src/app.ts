@@ -12,8 +12,8 @@ import { apiGeneralLimiter, verifyOriginCsrf } from "./utils/security";
 export function createApp() {
   const app = express();
 
-  // Trust first reverse proxy (Nginx / Cloudflare / Railway) for accurate client IP & secure cookies
-  app.set("trust proxy", 1);
+  // Trust 2 reverse proxy hops (Vercel Edge Rewrite + Railway Edge Proxy) for accurate client IP
+  app.set("trust proxy", 2);
 
   app.use(
     helmet({
