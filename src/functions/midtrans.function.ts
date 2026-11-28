@@ -15,6 +15,7 @@ import {
 } from "../services/midtrans.service";
 import { getCafeSettingsRow } from "../services/pricing.service";
 import { queueAndDispatchPrintJob } from "../services/printer.service";
+import { syncTableAfterOrderChange } from "../services/table-lifecycle.service";
 import { formatMoney, generateReceiptNumber, getParamString } from "../utils/common";
 import { QR_COOKIE_NAME } from "../utils/constants";
 import { uuidParamSchema } from "../utils/zod/admin.schema";
@@ -295,8 +296,15 @@ export async function handleMidtransWebhook(req: Request, res: Response, next: N
       console.error("[midtrans] Failed to queue payment receipt:", err);
     });
 
-    // NOTE: We intentionally keep Dine-In tables OCCUPIED when paid online so guests
-    // are never rushed. Waiter/Admin clicks "Guest Left -> Clean Table" when ready.
+    // Both Cash and QRIS are paid at the cashier counter as the guest leaves,
+    // so transition the table straight to CLEANING (matching Cash payment).
+    if (updatedOrder.tableId) {
+      await syncTableAfterOrderChange(
+        updatedOrder.tableId,
+        updatedOrder.status === "COMPLETED" && updatedOrder.paymentStatus === "PAID"
+      );
+    }
+
     eventHub.broadcast(
       "order.paid",
       {

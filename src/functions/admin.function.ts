@@ -916,6 +916,13 @@ export async function markOrderBillHanded(req: Request, res: Response, next: Nex
       });
       return;
     }
+    if (!order.billPrintedAt) {
+      res.status(400).json({
+        error: "BILL_NOT_PRINTED",
+        message: "Cashier must print the bill before it can be handed to the guest.",
+      });
+      return;
+    }
     if (
       req.staff?.role === "SERVER" &&
       order.servedByStaffId &&
